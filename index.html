@@ -1,0 +1,223 @@
+<!DOCTYPE html>
+<html>
+<head>
+<meta charset="UTF-8">
+<title>VowTrail</title>
+<style>
+  body { font-family: Arial; max-width: 900px; margin: 30px auto; padding: 0 15px; background: #f3faf3; }
+  h1 { color: #15803d; margin-bottom: 0; }
+  textarea { width: 100%; height: 110px; padding: 10px; font-size: 16px; box-sizing: border-box; }
+  button { background: #15803d; color: white; border: 0; padding: 12px 24px; font-size: 16px; margin-top: 10px; cursor: pointer; }
+  .small { padding: 6px 10px; font-size: 13px; margin-top: 6px; }
+  .cols { display: flex; gap: 12px; margin-top: 20px; }
+  .col { flex: 1; padding: 10px; border-radius: 8px; }
+  .confirmed { background: #dcfce7; }
+  .unclear { background: #fef9c3; }
+  .missing { background: #fee2e2; }
+  .card { background: white; padding: 8px; margin-top: 8px; border-radius: 6px; font-size: 14px; }
+  .opt { background: #f0fdf4; border: 1px solid #86efac; padding: 6px; margin-top: 6px; border-radius: 6px; font-size: 13px; }
+</style>
+</head>
+<h2>Smart Brief</h2>
+<button onclick="makeBrief()">Make Brief</button>
+<button onclick="downloadBrief()">Download</button>
+<textarea id="brief" style="width:100%;height:300px"></textarea>
+
+<script>
+function getCards(id) {
+  return [...document.querySelectorAll("#" + id + " .card")].map(c =>
+    c.innerText.split("Compare options")[0].trim().replace(/\n+/g, " | "));
+}
+
+function makeBrief() {
+  const list = items => items.map(x => "- " + x).join("\n") || "- None";
+  const done = getCards("confirmed");
+  document.getElementById("brief").value =
+    "PROJECT BRIEF\n\nClient request:\n" + document.getElementById("msg").value +
+    "\n\nConfirmed:\n" + list(done) +
+    "\n\nUnclear:\n" + list(getCards("unclear")) +
+    "\n\nMissing:\n" + list(getCards("missing")) +
+    "\n\nQuestions for client:\n" + document.getElementById("questions").innerText +
+    "\n\nDeliverables checklist:\n" +
+    (done.map(x => "[ ] " + x.split(" | ")[0]).join("\n") || "- None");
+}
+
+function downloadBrief() {
+  const a = document.createElement("a");
+  a.href = URL.createObjectURL(new Blob([document.getElementById("brief").value]));
+  a.download = "project-brief.txt";
+  a.click();
+}
+</script>
+<h2>Scope Change Monitor</h2>
+<textarea id="newMsg" style="width:100%;height:80px"></textarea>
+<button onclick="checkChange()">Check Change</button>
+<pre id="changes" style="white-space:pre-wrap"></pre>
+
+<script>
+async function checkChange() {
+  const out = document.getElementById("changes");
+  const old = document.getElementById("msg").value;
+  out.textContent = "Checking...";
+  try {
+    const res = await fetch("http://127.0.0.1:8000/analyze-ai", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ text: document.getElementById("newMsg").value })
+    });
+    const data = await res.json();
+    const found = data.analysis.filter(a => a.evidence && !old.includes(a.evidence));
+    out.textContent = found.map(a => "Possible change in " + a.requirement + ": " + a.evidence).join("\n")
+      || "No change found";
+  } catch (e) {
+    out.textContent = "Error. Check the server and try again.";
+  }
+}
+</script>
+</body>
+<body>
+  <h1>VowTrail</h1>
+  <p>Clarify Before You Create.</p>
+  <textarea id="msg">Build a modern website quickly. We need a contact page.</textarea>
+  <br>
+  <button onclick="analyze()">Analyze</button>
+
+  <div class="cols">
+    <div class="col confirmed"><h3>Confirmed</h3><div id="confirmed"></div></div>
+    <div class="col unclear"><h3>Unclear</h3><div id="unclear"></div></div>
+    <div class="col missing"><h3>Missing</h3><div id="missing"></div></div>
+  </div>
+
+  <h3>Questions for client</h3>
+  <ul id="questions"></ul>
+
+<script>
+const HAS_OPTIONS = ["pages", "features", "deadline"];
+
+async function showOptions(name, box) {
+  box.innerHTML = "";
+  const res = await fetch("http://127.0.0.1:8000/scenarios", {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({ requirement: name })
+  });
+  const data = await res.json();
+
+  data.options.forEach(o => {
+    const d = document.createElement("div");
+    d.className = "opt";
+
+    const t = document.createElement("b");
+    t.textContent = o.name;
+    d.appendChild(t);
+
+    ["features", "deliverables", "effort"].forEach(k => {
+      const line = document.createElement("div");
+      line.textContent = k + ": " + o[k];
+      d.appendChild(line);
+    });
+    box.appendChild(d);
+  });
+}
+
+async function analyze() {
+  const text = document.getElementById("msg").value;
+
+  const res = await fetch("http://127.0.0.1:8000/analyze-ai", {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({ text: text })
+  });
+  const data = await res.json();
+
+  ["confirmed", "unclear", "missing", "questions"].forEach(id => {
+    document.getElementById(id).innerHTML = "";
+  });
+
+  data.analysis.forEach(r => {
+    const card = document.createElement("div");
+    card.className = "card";
+
+    const title = document.createElement("b");
+    title.textContent = r.requirement;
+    card.appendChild(title);
+
+    if (r.evidence) {
+      const ev = document.createElement("div");
+      ev.textContent = "Proof: " + r.evidence;
+      card.appendChild(ev);
+    }
+    if (r.ripple.length > 0) {
+      const rp = document.createElement("div");
+      rp.textContent = "Affects: " + r.ripple.join(", ");
+      card.appendChild(rp);
+    }
+
+    // Compare options button (only unclear / missing items)
+    if (r.status !== "confirmed" && HAS_OPTIONS.includes(r.requirement)) {
+      const btn = document.createElement("button");
+      btn.className = "small";
+      btn.textContent = "Compare options";
+      const box = document.createElement("div");
+      btn.onclick = () => showOptions(r.requirement, box);
+      card.appendChild(btn);
+      card.appendChild(box);
+    }
+
+    document.getElementById(r.status).appendChild(card);
+  });
+
+  data.brief.client_questions.forEach(q => {
+    const li = document.createElement("li");
+    li.textContent = q;
+    document.getElementById("questions").appendChild(li);
+  });
+}
+</script>
+<h2>Saved Briefs</h2>
+<button onclick="saveBrief()">Save Brief</button>
+<button onclick="showHistory()">History</button>
+<pre id="history" style="white-space:pre-wrap"></pre>
+
+<script>
+const API = "http://127.0.0.1:8000/briefs";
+
+async function saveBrief() {
+  const out = document.getElementById("history");
+  const brief = document.getElementById("brief").value;
+  if (!brief) { out.textContent = "Click Make Brief first."; return; }
+  try {
+    const res = await fetch(API, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ message: document.getElementById("msg").value, brief: brief })
+    });
+    out.textContent = res.ok ? "Saved" : "Save failed";
+  } catch (e) {
+    out.textContent = "Error. Check the server.";
+  }
+}
+
+async function showHistory() {
+  const out = document.getElementById("history");
+  try {
+    const rows = await (await fetch(API)).json();
+    out.textContent = rows.map(r => r.created + "\n" + r.brief).join("\n\n----------\n\n") || "No saved briefs";
+  } catch (e) {
+    out.textContent = "Error. Check the server.";
+  }
+}
+</script>
+</body>
+</body>
+</html>
+<script>
+document.querySelectorAll("h2").forEach(h => {
+  if (h.textContent === "Smart Brief" || h.textContent === "Scope Change Monitor") {
+    let el = h;
+    const block = [];
+    while (el && el.tagName !== "SCRIPT") { block.push(el); el = el.nextElementSibling; }
+    block.forEach(x => document.body.appendChild(x));
+  }
+});
+</script>
