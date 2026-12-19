@@ -3,6 +3,9 @@ from fastapi import FastAPI
 from pydantic import BaseModel
 
 app = FastAPI(title="VowTrail API")
+from collab import router as collab_router
+app.include_router(collab_router)
+
 
 from fastapi.middleware.cors import CORSMiddleware
 

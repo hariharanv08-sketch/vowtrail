@@ -1,0 +1,239 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>VOWTRAIL Collaboration</title>
+<style>
+:root{--bg:#f3f5f2;--ink:#1d2b2a;--mute:#5d6c6a;--line:#cfd8d4;--card:#fff;--acc:#0d6b5f;--bad:#a63a2f}
+*{box-sizing:border-box}
+body{margin:0;font:16px/1.5 Georgia,serif;background:var(--bg);color:var(--ink)}
+header{display:flex;justify-content:space-between;align-items:center;padding:14px 18px;background:var(--ink);color:#fff}
+header b{font-size:20px;letter-spacing:.5px}
+main{max-width:860px;margin:0 auto;padding:16px}
+section{background:var(--card);border:1px solid var(--line);border-radius:4px;padding:16px;margin-bottom:14px}
+h2{margin:0 0 10px;font-size:18px}
+input,textarea,select{width:100%;padding:10px;margin:4px 0 10px;border:1px solid var(--line);border-radius:3px;font:inherit}
+textarea{min-height:110px}
+button{padding:9px 14px;border:0;border-radius:3px;background:var(--acc);color:#fff;font:inherit;cursor:pointer}
+button.alt{background:#fff;color:var(--ink);border:1px solid var(--line)}
+button.bad{background:var(--bad)}
+button:focus-visible,input:focus-visible,textarea:focus-visible{outline:3px solid #e0a82e}
+.row{display:flex;gap:8px;flex-wrap:wrap;align-items:center}
+.item{border-top:1px solid var(--line);padding:10px 0}
+.muted{color:var(--mute);font-size:14px}
+pre{white-space:pre-wrap;background:#eef2ef;padding:10px;border-radius:3px;margin:6px 0}
+.tag{font-size:13px;padding:2px 8px;border-radius:10px;background:#dfeae6}
+.hidden{display:none}
+#msg{color:var(--bad);min-height:22px}
+.add{color:#0b6b2f}.del{color:var(--bad)}
+</style>
+</head>
+<body>
+<header><b>VOWTRAIL</b>
+  <div class="row"><button class="alt" id="bell" onclick="showNotes()">Alerts (0)</button>
+  <button class="alt hidden" id="out" onclick="logout()">Log out</button></div>
+</header>
+<main>
+<div id="msg" role="alert"></div>
+
+<section id="authBox">
+  <h2>Log in or create an account</h2>
+  <input id="name" placeholder="Your name (only for new accounts)">
+  <input id="email" type="email" placeholder="Email">
+  <input id="pw" type="password" placeholder="Password">
+  <div class="row"><button onclick="auth('login')">Log in</button>
+  <button class="alt" onclick="auth('register')">Create account</button></div>
+</section>
+
+<div id="app" class="hidden">
+  <section id="notes" class="hidden"><h2>Alerts</h2><div id="noteList"></div></section>
+
+  <section id="listBox">
+    <h2>Your projects</h2><div id="projects"></div>
+    <h2 style="margin-top:14px">New project</h2>
+    <input id="ptitle" placeholder="Project title">
+    <textarea id="pcontent" placeholder="Paste the project brief here"></textarea>
+    <button onclick="createProject()">Create project</button>
+  </section>
+
+  <div id="proj" class="hidden">
+    <button class="alt" onclick="closeProject()" style="margin-bottom:12px">Back to projects</button>
+    <section><h2 id="ptl"></h2>
+      <div class="muted" id="pmeta"></div>
+      <pre id="pbrief"></pre>
+      <div id="members" class="muted"></div>
+    </section>
+
+    <section id="addBox" class="hidden"><h2>Add a member</h2>
+      <input id="memail" placeholder="Their registered email">
+      <select id="mrole"><option value="client">Client</option><option value="developer">Developer</option></select>
+      <button onclick="addMember()">Add member</button>
+    </section>
+
+    <section id="propBox" class="hidden"><h2>Request a scope change</h2>
+      <textarea id="newContent" placeholder="Write the full updated brief"></textarea>
+      <input id="reason" placeholder="Why is this change needed?">
+      <button onclick="propose()">Send for approval</button>
+    </section>
+
+    <section><h2>Change requests</h2><div id="reqs"></div></section>
+    <section><h2>Version history</h2><div id="vers"></div></section>
+  </div>
+</div>
+</main>
+
+<script>
+const API = "http://127.0.0.1:8000";
+let token = localStorage.getItem("vt"), pid = null, ws = null, myRole = null;
+const $ = id => document.getElementById(id);
+const say = t => { $("msg").textContent = t || ""; };
+
+function el(tag, text, cls) {
+  const e = document.createElement(tag);
+  if (text !== undefined) e.textContent = text;
+  if (cls) e.className = cls;
+  return e;
+}
+
+async function api(path, method = "GET", body) {
+  const res = await fetch(API + path, {
+    method,
+    headers: { "Content-Type": "application/json", ...(token ? { Authorization: "Bearer " + token } : {}) },
+    body: body ? JSON.stringify(body) : undefined
+  });
+  const data = await res.json().catch(() => ({}));
+  if (!res.ok) { say(data.detail || "Something went wrong."); throw new Error(data.detail); }
+  say("");
+  return data;
+}
+
+async function auth(kind) {
+  const body = { email: $("email").value, password: $("pw").value };
+  if (kind === "register") body.name = $("name").value;
+  const d = await api("/auth/" + kind, "POST", body);
+  token = d.token; localStorage.setItem("vt", token); start();
+}
+
+function logout() { localStorage.removeItem("vt"); location.reload(); }
+
+function start() {
+  if (!token) return;
+  $("authBox").classList.add("hidden");
+  $("app").classList.remove("hidden");
+  $("out").classList.remove("hidden");
+  loadProjects(); loadNotes();
+}
+
+async function loadProjects() {
+  let list;
+  try { list = await api("/projects"); } catch (e) { return logout(); }
+  const box = $("projects"); box.replaceChildren();
+  if (!list.length) box.append(el("p", "No projects yet. Create one below.", "muted"));
+  list.forEach(p => {
+    const row = el("div", "", "item row");
+    const b = el("button", p.title, "alt"); b.onclick = () => openProject(p.id);
+    row.append(b, el("span", p.role, "tag"), el("span", "v" + p.version_no, "muted"));
+    box.append(row);
+  });
+}
+
+async function createProject() {
+  await api("/projects", "POST", { title: $("ptitle").value, content: $("pcontent").value });
+  $("ptitle").value = ""; $("pcontent").value = ""; loadProjects();
+}
+
+async function openProject(id) {
+  pid = id;
+  $("listBox").classList.add("hidden"); $("proj").classList.remove("hidden");
+  await refresh();
+  if (ws) ws.close();
+  ws = new WebSocket(API.replace("http", "ws") + "/ws/" + id + "?token=" + token);
+  ws.onmessage = () => { refresh(); loadNotes(); };
+}
+
+function closeProject() {
+  if (ws) ws.close();
+  pid = null;
+  $("proj").classList.add("hidden"); $("listBox").classList.remove("hidden"); loadProjects();
+}
+
+async function refresh() {
+  const p = await api("/projects/" + pid);
+  myRole = p.my_role;
+  $("ptl").textContent = p.title;
+  $("pmeta").textContent = "Live version " + p.version_no + " · your role: " + p.my_role;
+  $("pbrief").textContent = p.content;
+  $("members").textContent = "Members: " + p.members.map(m => m.name + " (" + m.role + ")").join(", ");
+  $("addBox").classList.toggle("hidden", myRole !== "manager");
+  $("propBox").classList.toggle("hidden", myRole === "client");
+  if (!$("newContent").value) $("newContent").value = p.content;
+
+  const reqs = await api("/projects/" + pid + "/change-requests");
+  const rb = $("reqs"); rb.replaceChildren();
+  if (!reqs.length) rb.append(el("p", "No change requests yet.", "muted"));
+  reqs.forEach(r => {
+    const d = el("div", "", "item");
+    d.append(el("b", r.requested_by + " · " + r.status), el("div", r.created_at + (r.reason ? " · " + r.reason : ""), "muted"), el("pre", r.proposed_content));
+    if (r.status === "pending" && (myRole === "client" || myRole === "manager")) {
+      const row = el("div", "", "row");
+      const a = el("button", "Approve"); a.onclick = () => review(r.id, "approve");
+      const x = el("button", "Reject", "bad"); x.onclick = () => review(r.id, "reject");
+      row.append(a, x); d.append(row);
+    }
+    rb.append(d);
+  });
+
+  const vers = await api("/projects/" + pid + "/versions");
+  const vb = $("vers"); vb.replaceChildren();
+  vers.forEach((v, i) => {
+    const d = el("div", "", "item row");
+    d.append(el("b", "Version " + v.version_no), el("span", v.changed_by + " · " + v.created_at, "muted"));
+    if (i < vers.length - 1) {
+      const b = el("button", "See what changed", "alt");
+      b.onclick = () => showDiff(vers[i + 1].version_no, v.version_no, d);
+      d.append(b);
+    }
+    vb.append(d);
+  });
+}
+
+async function showDiff(a, b, parent) {
+  const d = await api(`/projects/${pid}/diff?v1=${a}&v2=${b}`);
+  const box = el("pre"); box.style.width = "100%";
+  d.diff.forEach(line => {
+    const s = el("div", line);
+    if (line.startsWith("+") && !line.startsWith("+++")) s.className = "add";
+    if (line.startsWith("-") && !line.startsWith("---")) s.className = "del";
+    box.append(s);
+  });
+  parent.append(box);
+}
+
+async function propose() {
+  await api(`/projects/${pid}/change-requests`, "POST", { proposed_content: $("newContent").value, reason: $("reason").value });
+  $("reason").value = ""; refresh();
+}
+async function review(id, action) { await api(`/change-requests/${id}/${action}`, "POST"); $("newContent").value = ""; refresh(); }
+async function addMember() {
+  await api(`/projects/${pid}/members`, "POST", { email: $("memail").value, role: $("mrole").value });
+  $("memail").value = ""; refresh();
+}
+
+async function loadNotes() {
+  const n = await api("/notifications");
+  const unread = n.filter(x => !x.is_read).length;
+  $("bell").textContent = "Alerts (" + unread + ")";
+  const box = $("noteList"); box.replaceChildren();
+  if (!n.length) box.append(el("p", "No alerts yet.", "muted"));
+  n.forEach(x => box.append(el("div", x.created_at + " · " + x.message, "item")));
+}
+async function showNotes() {
+  $("notes").classList.toggle("hidden");
+  if (!$("notes").classList.contains("hidden")) { await api("/notifications/read", "POST"); loadNotes(); }
+}
+
+start();
+</script>
+</body>
+</html>
